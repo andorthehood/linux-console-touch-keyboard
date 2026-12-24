@@ -1,0 +1,21 @@
+# Optionally copy to /etc/touchkbd.toml. The defaults need only a touchscreen.
+# Device selectors can be exact input device names or /dev/input/ paths.
+[touch]
+device = "auto"
+swap_xy = false
+invert_x = false
+invert_y = false
+
+[buttons]
+# Set device to the exact name or path of a separate button input device.
+# device = "Auxiliary Buttons"
+
+[buttons.bindings]
+# Use numeric Linux EV_KEY codes. A quoted target names an action.
+# An integer target sends a virtual key. No binding runs shell commands.
+# Singles used in a chord fire on release. Other key mappings can repeat.
+# "256" = "toggle"
+# "257" = "redraw"
+# "256+257" = "stop"
+# "258" = 28
+# Other actions: toggle-map, toggle-prediction, next-palette, previous-palette.

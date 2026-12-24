@@ -1,0 +1,22 @@
+#!/bin/sh
+# Install a separate, root-owned copy for a systemd login console.
+set -eu
+cd "$(dirname "$0")"
+work=$(mktemp -d)
+trap 'unlink "$work/inputs.conf" && rmdir "$work"' EXIT
+./touchkbd device-rules > "$work/inputs.conf"
+lib=/usr/local/lib/touchkbd
+unit=/etc/systemd/system/touchkbd-login@.service
+sudo install -d -m 755 "$lib" "$unit.d"
+sudo install -m 644 buttons.py console.py controls.py devices.py framebuffer.py \
+    language.py layout.py lexicon.py modes.py neural.py prediction.py \
+    selection.py thumb.py tui.py keyboard.gru "$lib/"
+for asset in nextchar.so words.dat; do
+    if [ -f "$asset" ]; then
+        sudo install -m 644 "$asset" "$lib/"
+    fi
+done
+sudo install -m 644 "$work/inputs.conf" "$unit.d/inputs.conf"
+sudo install -m 644 touchkbd-login@.service "$unit"
+sudo systemctl daemon-reload
+printf '%s\n' 'Installed. To enable at login, run sudo systemctl enable --now touchkbd-login@tty1.service'

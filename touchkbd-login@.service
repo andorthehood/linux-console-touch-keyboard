@@ -1,0 +1,39 @@
+[Unit]
+Description=Linux console touch keyboard for %I
+Wants=modprobe@uinput.service
+After=modprobe@uinput.service getty@%i.service
+PartOf=getty@%i.service
+# The touchscreen driver or symlinks may appear after the prompt.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -ISB /usr/local/lib/touchkbd/console.py /dev/%i login green
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=5s
+NotifyAccess=main
+StandardInput=null
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_SYS_TTY_CONFIG
+DevicePolicy=closed
+DeviceAllow=/dev/%i rw
+DeviceAllow=/dev/fb0 rw
+DeviceAllow=/dev/uinput w
+# install-login writes per-device read permissions in inputs.conf.
+
+[Install]
+WantedBy=getty@%i.service

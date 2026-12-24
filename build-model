@@ -1,0 +1,29 @@
+#!/bin/sh
+# Build the inference helper and word index on the target Linux machine.
+set -eu
+if [ "$#" -gt 1 ]; then
+    echo "Usage: ./build-model [directory-with-count-files]" >&2
+    exit 2
+fi
+if [ "$#" = 1 ]; then
+    data=$(cd "$1" && pwd)
+fi
+cd "$(dirname "$0")"
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 1' INT TERM HUP
+
+"${CC:-cc}" -O3 -fno-math-errno -fPIC -shared -Wl,-z,relro,-z,now \
+    -fstack-protector-strong train/infer.c -o "$work/nextchar.so" -lm
+if [ "$#" = 0 ]; then
+    data=$work
+    for name in count_1w count_2w; do
+        curl --fail --silent --show-error --location --retry 2 --proto '=https' \
+            "https://www.norvig.com/ngrams/$name.txt" -o "$data/$name.txt"
+    done
+fi
+grep '  count_[12]w\.txt$' train/sources.sha256 > "$work/counts.sha256"
+(cd "$data" && sha256sum --check "$work/counts.sha256")
+python3 -IB train/build_lexicon.py "$data"
+install -m 644 "$work/nextchar.so" ./nextchar.so
+printf '%s\n' 'Ready. Run ./touchkbd check to verify the keyboard and predictor.'

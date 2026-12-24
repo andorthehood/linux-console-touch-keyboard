@@ -1,0 +1,101 @@
+#!/usr/bin/python3 -I
+"""Run a touchscreen keyboard on a Linux text console."""
+import argparse
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+HERE = Path(__file__).resolve().parent
+sys.dont_write_bytecode = True
+sys.path.append(str(HERE))
+import buttons
+import devices
+import tui
+
+UNIT = "touchkbd.service"
+LOGIN = "touchkbd-login@tty1.service"
+
+
+def active(unit):
+    return subprocess.run(['/usr/bin/systemctl', 'is-active', '--quiet', unit]).returncode == 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, epilog=(
+        'Slide to correct, lift to type. Swipe across Space to the left for the map '
+        'or to the right for prediction. Optional input settings live in /etc/touchkbd.toml.'))
+    parser.add_argument('action', nargs='?', default='start',
+                        choices=('start', 'stop', 'status', 'check', 'devices', 'check-config', 'device-rules'))
+    style = parser.add_mutually_exclusive_group()
+    style.add_argument('--offline', action='store_true',
+                       help='use the original colored keycaps')
+    style.add_argument('--tui', nargs='?', const='green', choices=tui.PALETTES,
+                       help='draw a terminal-style keyboard using the console font (default green)')
+    args = parser.parse_args()
+    if args.action == 'check':
+        return subprocess.call(['/usr/bin/python3', '-IB', '-m', 'unittest', 'discover',
+                                '-s', HERE, '-p', 'test_*.py'])
+    if args.action == 'devices':
+        for node in sorted(Path('/sys/class/input').glob('event*')):
+            try:
+                name = (node / 'device/name').read_text().strip()
+            except FileNotFoundError:
+                continue
+            print(f'/dev/input/{node.name}  {name!r}')
+        return 0
+    if args.action in ('check-config', 'device-rules'):
+        try:
+            config = buttons.load()
+            inputs = devices.selected(config)
+        except (ValueError, OSError) as exc:
+            parser.exit(1, f'{exc}\n')
+        if args.action == 'device-rules':
+            print('[Service]')
+            for path in inputs.values():
+                print(f'DeviceAllow={devices.stable_path(path)} r')
+        else:
+            for role, path in inputs.items():
+                print(f'{role}  {path}')
+            print(f'{len(config.bindings)} hardware button bindings')
+        return 0
+    tty = os.ttyname(0) if os.isatty(0) else ''
+    # The boot keyboard pauses outside tty1. Other VTs can use the manual unit.
+    elsewhere = re.fullmatch(r'/dev/tty[1-9][0-9]?', tty) and tty != '/dev/tty1'
+    unit = LOGIN if not elsewhere and active(LOGIN) else UNIT
+    if args.action == 'status':
+        return subprocess.call(['/usr/bin/systemctl', 'show', unit,
+                                '-p', 'ActiveState', '-p', 'StatusText'])
+    if args.action == 'stop':
+        return subprocess.call(['/usr/bin/sudo', '/usr/bin/systemctl', 'stop', unit])
+    if not re.fullmatch(r'/dev/tty[1-9][0-9]?', tty) or not Path('/dev/fb0').exists():
+        parser.exit(1, 'Run touchkbd on a local Linux virtual console with /dev/fb0.\n')
+    if Path('/sys/class/tty/tty0/active').read_text().strip() != Path(tty).name:
+        parser.exit(1, 'Switch back to this text console before starting touchkbd.\n')
+    if active(unit):
+        subprocess.run(['/usr/bin/systemctl', 'show', unit, '-p', 'StatusText', '--value'])
+        print('Already running. Use touchkbd stop to close the keyboard.')
+        return 0
+    palette = 'offline' if args.offline else (args.tui or 'green')
+    if (tty == '/dev/tty1' and palette == 'green' and
+            subprocess.run(['/usr/bin/systemctl', 'is-enabled', '--quiet', LOGIN]).returncode == 0):
+        return subprocess.call(['/usr/bin/sudo', '/usr/bin/systemctl', 'start', LOGIN])
+    print("Starting the console keyboard. Sudo grants temporary access to the display and input devices.", flush=True)
+    result = subprocess.run([
+        '/usr/bin/sudo', '/usr/bin/systemd-run', '--quiet', '--collect',
+        '--unit=' + UNIT, '--service-type=notify', '--expand-environment=no',
+        '-p', 'TimeoutStartSec=20s', '-p', 'TimeoutStopSec=5s', '-p', 'KillMode=mixed',
+        '-p', 'PrivateTmp=yes', '-p', 'NoNewPrivileges=yes', '-p', 'ProtectHome=read-only',
+        '-p', 'ProtectSystem=strict', '-p', 'RestrictAddressFamilies=AF_UNIX AF_NETLINK',
+        '/usr/bin/python3', '-IB', HERE / 'console.py', tty, str(os.getsid(0)), palette])
+    if result.returncode:
+        print('Details: sudo journalctl -b -u touchkbd.service -n 15 --no-pager', file=sys.stderr)
+        return result.returncode
+    subprocess.run(['/usr/bin/systemctl', 'show', UNIT, '-p', 'StatusText', '--value'])
+    print('Slide to correct, then lift to type. Run touchkbd stop to close the keyboard.')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
